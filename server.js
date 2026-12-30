@@ -7,83 +7,135 @@ const app = express();
 app.use(express.json());
 app.use(cors());
 
-// Configure MySQL connection (Update password/user to match your Workbench setup)
 const db = mysql.createConnection({
-    host: process.env.DB_HOST,
-    user: process.env.DB_USER,          // Replace with your MySQL username
-    password: process.env.DB_PASSWORD, // Replace with your MySQL password
-    database: process.env.DB_NAME,
-    multipleStatements: true // Allows multi-statement payload testing if needed
+  host: process.env.DB_HOST,
+  user: process.env.DB_USER,
+  password: process.env.DB_PASSWORD,
+  database: process.env.DB_NAME,
+  multipleStatements: true
 });
 
 db.connect((err) => {
-    if (err) {
-        console.error('Database connection failed:', err);
-        return;
-    }
-    console.log('Connected to MySQL Workbench database: queryguard_lab');
+  if (err) {
+    console.error('Database connection failed:', err);
+    return;
+  }
+  console.log('Connected to MySQL Workbench database:', process.env.DB_NAME);
 });
 
-// LOGIN ENDPOINT WITH QUERYGUARD TOGGLE
+// Local Floci GCP Emulator Audit Logger (redacted - never logs passwords)
+async function emitFlociAuditEvent(eventPayload) {
+  const endpoint = process.env.FLOCI_ENDPOINT || 'http://localhost:4588';
+  const safeRecord = {
+    timestamp: new Date().toISOString(),
+    service: 'queryguard-backend',
+    emulatorMode: process.env.FLOCI_EMULATOR_MODE || 'local-gcp-emulator',
+    ...eventPayload
+  };
+
+  try {
+    await fetch(`${endpoint}/queryguard/events`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(safeRecord),
+      signal: AbortSignal.timeout(1500)
+    });
+    console.log('[FLOCI GCP EMULATOR]: Audit event recorded ->', safeRecord);
+  } catch (err) {
+    console.log('[FLOCI ADAPTER FALLBACK]: Emulator unreachable, logged locally ->', safeRecord);
+  }
+}
+
 app.post('/api/login', (req, res) => {
-    const { username, password, queryGuardEnabled } = req.body;
+  const { username, password, queryGuardEnabled } = req.body;
+  const suspiciousInput = /('|--|;| OR | UNION | DROP )/i.test(String(username || ''));
 
-    if (queryGuardEnabled) {
-        // ==========================================
-        // QUERYGUARD ENABLED (SECURE MODE)
-        // ==========================================
-        const query = 'SELECT * FROM users WHERE username = ? AND password = ?';
-        console.log(`[SECURE - QUERYGUARD ACTIVE]: Parameterized query executed.`);
+  if (queryGuardEnabled) {
+    // SECURE MODE: Parameterized SQL
+    const query = 'SELECT id, username, role FROM users WHERE username = ? AND password = ?';
+    console.log('[SECURE - QUERYGUARD ENABLED]:', query);
 
-        db.query(query, [username, password], (err, results) => {
-            if (err) {
-                return res.status(500).json({ success: false, message: 'Database error occurred.' }); // Safe error handling (T05)
-            }
-
-            if (results.length > 0) {
-                res.json({ 
-                    success: true, 
-                    message: 'QueryGuard Active: Authenticated securely!', 
-                    user: results[0],
-                    mode: 'Secure (Parameterized)' 
-                });
-            } else {
-                res.status(401).json({ success: false, message: 'Invalid credentials. Access Denied.' });
-            }
+    db.query(query, [username, password], async (err, results) => {
+      if (err) {
+        await emitFlociAuditEvent({
+          queryGuardEnabled: true,
+          outcome: 'ERROR',
+          suspiciousInput
         });
+        return res.status(500).json({ success: false, message: 'Database error occurred.' });
+      }
 
-    } else {
-        // ==========================================
-        // QUERYGUARD DISABLED (VULNERABLE BASELINE)
-        // ==========================================
-        const query = `SELECT * FROM users WHERE username = '${username}' AND password = '${password}'`;
-        console.log(`[INSECURE - QUERYGUARD DISABLED]: ${query}`);
-
-        db.query(query, (err, results) => {
-            if (err) {
-                // Exposes raw error stack for baseline lab testing (T05)
-                return res.status(500).json({ error: err.message, executedQuery: query });
-            }
-
-            if (results.length > 0) {
-                res.json({ 
-                    success: true, 
-                    message: 'Vulnerable Mode: Access Granted via SQL Injection!', 
-                    user: results[0],
-                    executedQuery: query,
-                    mode: 'Vulnerable (String Concatenation)' 
-                });
-            } else {
-                res.status(401).json({ 
-                    success: false, 
-                    message: 'Invalid credentials. Access Denied.', 
-                    executedQuery: query 
-                });
-            }
+      if (results.length > 0) {
+        await emitFlociAuditEvent({
+          queryGuardEnabled: true,
+          outcome: 'GRANTED',
+          role: results[0].role,
+          suspiciousInput
         });
-    }
+        return res.json({
+          success: true,
+          message: 'QueryGuard Active: Authenticated securely!',
+          user: results[0],
+          mode: 'Secure (Parameterized)'
+        });
+      }
+
+      await emitFlociAuditEvent({
+        queryGuardEnabled: true,
+        outcome: 'DENIED',
+        suspiciousInput
+      });
+      return res.status(401).json({
+        success: false,
+        message: 'Invalid credentials. Access Denied.'
+      });
+    });
+  } else {
+    // VULNERABLE BASELINE MODE: String Concatenation
+    const query = `SELECT id, username, role FROM users WHERE username = '${username}' AND password = '${password}'`;
+    console.log('[INSECURE - QUERYGUARD DISABLED]:', query);
+
+    db.query(query, async (err, results) => {
+      if (err) {
+        await emitFlociAuditEvent({
+          queryGuardEnabled: false,
+          outcome: 'ERROR',
+          suspiciousInput
+        });
+        return res.status(500).json({ error: err.message, executedQuery: query });
+      }
+
+      if (results.length > 0) {
+        await emitFlociAuditEvent({
+          queryGuardEnabled: false,
+          outcome: 'GRANTED',
+          role: results[0].role,
+          suspiciousInput
+        });
+        return res.json({
+          success: true,
+          message: 'Vulnerable Mode: Access Granted!',
+          user: results[0],
+          executedQuery: query,
+          mode: 'Vulnerable (String Concatenation)'
+        });
+      }
+
+      await emitFlociAuditEvent({
+        queryGuardEnabled: false,
+        outcome: 'DENIED',
+        suspiciousInput
+      });
+      return res.status(401).json({
+        success: false,
+        message: 'Invalid credentials. Access Denied.',
+        executedQuery: query
+      });
+    });
+  }
 });
 
-app.listen(5000, () => {
-    console.log('QueryGuard backend server running on http://localhost:5000');
+const PORT = process.env.PORT || 5000;
+app.listen(PORT, () => {
+  console.log(`QueryGuard backend server running on http://localhost:${PORT}`);
 });
