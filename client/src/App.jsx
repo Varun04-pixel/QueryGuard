@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import './App.css';
 
+const API_URL = (import.meta.env.VITE_API_URL || 'http://localhost:5000').replace(/\/+$/, '');
+
 function App() {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -16,10 +18,10 @@ function App() {
     setIsLoading(true);
 
     try {
-      const res = await fetch('http://localhost:5000/api/login', {
+      const res = await fetch(`${API_URL}/api/login`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username, password, queryGuardEnabled })
+        body: JSON.stringify({ username, password, queryGuardEnabled }),
       });
 
       const data = await res.json();
@@ -71,10 +73,10 @@ function App() {
             <div className="control-card">
               <span className="control-label">Security Shield Status</span>
               <label className={`toggle-switch-large ${queryGuardEnabled ? 'active' : ''}`}>
-                <input 
-                  type="checkbox" 
-                  checked={queryGuardEnabled} 
-                  onChange={(e) => setQueryGuardEnabled(e.target.checked)} 
+                <input
+                  type="checkbox"
+                  checked={queryGuardEnabled}
+                  onChange={(e) => setQueryGuardEnabled(e.target.checked)}
                 />
                 <span className="slider-text">
                   {queryGuardEnabled ? '🔒 QueryGuard ACTIVE (Secure)' : '⚠️ QueryGuard INACTIVE (Vulnerable)'}
@@ -166,13 +168,13 @@ function App() {
                 <label htmlFor="username">Username or Registration ID</label>
                 <div className="field-wrapper">
                   <span className="field-icon">👤</span>
-                  <input 
+                  <input
                     id="username"
-                    type="text" 
-                    value={username} 
-                    onChange={(e) => setUsername(e.target.value)} 
+                    type="text"
+                    value={username}
+                    onChange={(e) => setUsername(e.target.value)}
                     placeholder="e.g., student1 or admin"
-                    required 
+                    required
                   />
                 </div>
               </div>
@@ -184,13 +186,13 @@ function App() {
                 </div>
                 <div className="field-wrapper">
                   <span className="field-icon">🔒</span>
-                  <input 
+                  <input
                     id="password"
-                    type="password" 
-                    value={password} 
-                    onChange={(e) => setPassword(e.target.value)} 
+                    type="password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
                     placeholder="••••••••••••"
-                    required 
+                    required
                   />
                 </div>
               </div>
